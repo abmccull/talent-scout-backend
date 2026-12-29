@@ -1,249 +1,227 @@
-// Supabase Edge Function for Authentication
-import { serve } from 'https://deno.land/std@0.131.0/http/server.ts'
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3'
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createRequestClient } from "../_shared/client.ts";
+import {
+  createEdgeHandler,
+  getRouteAction,
+  handleError,
+  handleSuccess,
+  isRecord,
+  readJsonBody,
+} from "../_shared/http.ts";
+import type { ApiResponse } from "../_shared/types.ts";
+import {
+  AUTH_BODY_LIMIT_BYTES,
+  isValidPassword,
+  normalizeDisplayName,
+  normalizeEmail,
+  normalizeUsername,
+} from "../_shared/validation.ts";
 
-// Define response types
-interface ErrorResponse {
-  error: {
-    message: string;
-    code: string;
-  };
+export interface AuthDeps {
+  createClient: (req: Request) => SupabaseClient;
 }
 
-interface SuccessResponse {
-  data: any;
-  status: number;
+function methodNotAllowed(): ApiResponse {
+  return handleError("Method not allowed", "METHOD_NOT_ALLOWED");
 }
 
-type ApiResponse = ErrorResponse | SuccessResponse;
+async function handleSignUp(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<ApiResponse> {
+  if (req.method !== "POST") return methodNotAllowed();
 
-// Create a Supabase client
-const createSupabaseClient = (req: Request) => {
-  const authHeader = req.headers.get('Authorization')
-  const supabaseClient = createClient(
-    Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-    {
-      global: {
-        headers: { Authorization: authHeader || '' },
+  const body = await readJsonBody(req, AUTH_BODY_LIMIT_BYTES);
+  if (!body.ok) return body.response;
+  if (!isRecord(body.value)) {
+    return handleError("Request body must be a JSON object", "INVALID_INPUT");
+  }
+
+  const email = normalizeEmail(body.value.email);
+  if (!email || !isValidPassword(body.value.password)) {
+    return handleError(
+      "A valid email and a password of 8-128 characters are required",
+      "MISSING_FIELDS",
+    );
+  }
+
+  const username = normalizeUsername(body.value.username);
+  if (username === null) {
+    return handleError(
+      "Username must be 3-30 characters of letters, numbers, or underscore",
+      "INVALID_INPUT",
+    );
+  }
+  const displayName = normalizeDisplayName(body.value.displayName);
+  if (displayName === null) {
+    return handleError("Display name must be 1-80 characters", "INVALID_INPUT");
+  }
+
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password: body.value.password,
+    options: {
+      data: {
+        username,
+        display_name: displayName,
       },
-    }
-  )
-  return supabaseClient
-}
+    },
+  });
 
-// Helper to handle errors
-const handleError = (message: string, code: string): ErrorResponse => {
-  return {
-    error: {
-      message,
-      code
-    }
+  if (error) {
+    return handleError(error.message, "SIGNUP_ERROR");
   }
+
+  return handleSuccess({ user: data.user }, 201);
 }
 
-// Helper to handle success
-const handleSuccess = (data: any, status = 200): SuccessResponse => {
-  return {
-    data,
-    status
+async function handleSignIn(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<ApiResponse> {
+  if (req.method !== "POST") return methodNotAllowed();
+
+  const body = await readJsonBody(req, AUTH_BODY_LIMIT_BYTES);
+  if (!body.ok) return body.response;
+  if (!isRecord(body.value)) {
+    return handleError("Request body must be a JSON object", "INVALID_INPUT");
   }
+
+  const email = normalizeEmail(body.value.email);
+  if (!email || typeof body.value.password !== "string" || !body.value.password) {
+    return handleError("Email and password are required", "MISSING_FIELDS");
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password: body.value.password,
+  });
+
+  if (error) {
+    return handleError("Invalid email or password", "SIGNIN_ERROR");
+  }
+
+  const { data: profileData, error: profileError } = await supabase
+    .from("profiles")
+    .select("id, email, username, display_name, avatar_url, created_at, updated_at")
+    .eq("id", data.user?.id)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("Error fetching profile:", profileError);
+  }
+
+  return handleSuccess({
+    user: data.user,
+    profile: profileData ?? null,
+    session: data.session,
+  });
 }
 
-// Process requests
-const handleRequest = async (req: Request): Promise<ApiResponse> => {
-  const url = new URL(req.url)
-  const path = url.pathname.split('/').pop() || ''
-  
-  // Options: signup, signin, signout, user, reset-password
-  switch (path) {
-    case 'signup':
-      return handleSignUp(req)
-    case 'signin':
-      return handleSignIn(req)
-    case 'signout':
-      return handleSignOut(req)
-    case 'user':
-      return handleGetUser(req)
-    case 'reset-password':
-      return handleResetPassword(req)
+async function handleSignOut(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<ApiResponse> {
+  if (req.method !== "POST") return methodNotAllowed();
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    return handleError(error.message, "SIGNOUT_ERROR");
+  }
+  return handleSuccess({ message: "Successfully signed out" });
+}
+
+async function handleGetUser(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<ApiResponse> {
+  if (req.method !== "GET") return methodNotAllowed();
+
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error) {
+    return handleError("Unauthorized", "UNAUTHORIZED");
+  }
+  if (!user) {
+    return handleError("User not found", "USER_NOT_FOUND");
+  }
+
+  const { data: profileData, error: profileError } = await supabase
+    .from("profiles")
+    .select("id, email, username, display_name, avatar_url, created_at, updated_at")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("Error fetching profile:", profileError);
+  }
+
+  return handleSuccess({
+    user,
+    profile: profileData ?? null,
+  });
+}
+
+async function handleResetPassword(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<ApiResponse> {
+  if (req.method !== "POST") return methodNotAllowed();
+
+  const body = await readJsonBody(req, AUTH_BODY_LIMIT_BYTES);
+  if (!body.ok) return body.response;
+  if (!isRecord(body.value)) {
+    return handleError("Request body must be a JSON object", "INVALID_INPUT");
+  }
+
+  const email = normalizeEmail(body.value.email);
+  if (!email) {
+    return handleError("A valid email is required", "MISSING_FIELDS");
+  }
+
+  const { error } = await supabase.auth.resetPasswordForEmail(email);
+  if (error) {
+    return handleError("Unable to start password reset", "RESET_PASSWORD_ERROR");
+  }
+
+  return handleSuccess({
+    message: "If that account exists, a password reset email will be sent",
+  });
+}
+
+export async function handleAuthRequest(
+  req: Request,
+  deps: AuthDeps,
+): Promise<ApiResponse> {
+  const url = new URL(req.url);
+  const action = getRouteAction(url, "auth");
+
+  if (action === "health") {
+    if (req.method !== "GET") return methodNotAllowed();
+    return handleSuccess({ ok: true, function: "auth" });
+  }
+
+  let supabase: SupabaseClient;
+  try {
+    supabase = deps.createClient(req);
+  } catch {
+    return handleError("Server is missing Supabase configuration", "CONFIG_ERROR");
+  }
+
+  switch (action) {
+    case "signup":
+      return await handleSignUp(req, supabase);
+    case "signin":
+      return await handleSignIn(req, supabase);
+    case "signout":
+      return await handleSignOut(req, supabase);
+    case "user":
+      return await handleGetUser(req, supabase);
+    case "reset-password":
+      return await handleResetPassword(req, supabase);
     default:
-      return handleError('Invalid endpoint', 'INVALID_ENDPOINT')
+      return handleError("Invalid endpoint", "INVALID_ENDPOINT");
   }
 }
 
-// Handle sign up
-const handleSignUp = async (req: Request): Promise<ApiResponse> => {
-  if (req.method !== 'POST') {
-    return handleError('Method not allowed', 'METHOD_NOT_ALLOWED')
-  }
-  
-  try {
-    const { email, password, username, displayName } = await req.json()
-    
-    if (!email || !password) {
-      return handleError('Email and password are required', 'MISSING_FIELDS')
-    }
-    
-    const supabase = createSupabaseClient(req)
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          username,
-          display_name: displayName
-        }
-      }
-    })
-    
-    if (error) {
-      return handleError(error.message, 'SIGNUP_ERROR')
-    }
-    
-    return handleSuccess({ user: data.user })
-  } catch (error) {
-    return handleError('Failed to process signup', 'INTERNAL_ERROR')
-  }
-}
-
-// Handle sign in
-const handleSignIn = async (req: Request): Promise<ApiResponse> => {
-  if (req.method !== 'POST') {
-    return handleError('Method not allowed', 'METHOD_NOT_ALLOWED')
-  }
-  
-  try {
-    const { email, password } = await req.json()
-    
-    if (!email || !password) {
-      return handleError('Email and password are required', 'MISSING_FIELDS')
-    }
-    
-    const supabase = createSupabaseClient(req)
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password
-    })
-    
-    if (error) {
-      return handleError(error.message, 'SIGNIN_ERROR')
-    }
-    
-    // Get the user profile
-    const { data: profileData, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', data.user?.id)
-      .single()
-    
-    if (profileError) {
-      console.error('Error fetching profile:', profileError)
-    }
-    
-    return handleSuccess({
-      user: data.user,
-      profile: profileData || null,
-      session: data.session
-    })
-  } catch (error) {
-    return handleError('Failed to process signin', 'INTERNAL_ERROR')
-  }
-}
-
-// Handle sign out
-const handleSignOut = async (req: Request): Promise<ApiResponse> => {
-  if (req.method !== 'POST') {
-    return handleError('Method not allowed', 'METHOD_NOT_ALLOWED')
-  }
-  
-  try {
-    const supabase = createSupabaseClient(req)
-    const { error } = await supabase.auth.signOut()
-    
-    if (error) {
-      return handleError(error.message, 'SIGNOUT_ERROR')
-    }
-    
-    return handleSuccess({ message: 'Successfully signed out' })
-  } catch (error) {
-    return handleError('Failed to process signout', 'INTERNAL_ERROR')
-  }
-}
-
-// Handle get user
-const handleGetUser = async (req: Request): Promise<ApiResponse> => {
-  if (req.method !== 'GET') {
-    return handleError('Method not allowed', 'METHOD_NOT_ALLOWED')
-  }
-  
-  try {
-    const supabase = createSupabaseClient(req)
-    const { data: { user }, error } = await supabase.auth.getUser()
-    
-    if (error) {
-      return handleError(error.message, 'GET_USER_ERROR')
-    }
-    
-    if (!user) {
-      return handleError('User not found', 'USER_NOT_FOUND')
-    }
-    
-    // Get the user profile
-    const { data: profileData, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .single()
-    
-    if (profileError) {
-      console.error('Error fetching profile:', profileError)
-    }
-    
-    return handleSuccess({
-      user,
-      profile: profileData || null
-    })
-  } catch (error) {
-    return handleError('Failed to get user', 'INTERNAL_ERROR')
-  }
-}
-
-// Handle password reset
-const handleResetPassword = async (req: Request): Promise<ApiResponse> => {
-  if (req.method !== 'POST') {
-    return handleError('Method not allowed', 'METHOD_NOT_ALLOWED')
-  }
-  
-  try {
-    const { email } = await req.json()
-    
-    if (!email) {
-      return handleError('Email is required', 'MISSING_FIELDS')
-    }
-    
-    const supabase = createSupabaseClient(req)
-    const { error } = await supabase.auth.resetPasswordForEmail(email)
-    
-    if (error) {
-      return handleError(error.message, 'RESET_PASSWORD_ERROR')
-    }
-    
-    return handleSuccess({ message: 'Password reset email sent' })
-  } catch (error) {
-    return handleError('Failed to process password reset', 'INTERNAL_ERROR')
-  }
-}
-
-// Main handler
-serve(async (req) => {
-  const response = await handleRequest(req)
-  
-  return new Response(
-    JSON.stringify(response),
-    { 
-      headers: { 'Content-Type': 'application/json' },
-      status: 'error' in response ? 400 : response.status
-    }
-  )
-})
+export default createEdgeHandler((req) =>
+  handleAuthRequest(req, { createClient: createRequestClient })
+);

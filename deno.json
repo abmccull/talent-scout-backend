@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["deno.window", "deno.ns"]
+  },
+  "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.121.0"
+  },
+  "tasks": {
+    "install": "deno install",
+    "lint": "deno lint && deno fmt --check",
+    "check": "deno check supabase/functions/auth/index.ts supabase/functions/saves/index.ts supabase/functions/players/index.ts supabase/functions/scouts/index.ts supabase/functions/matches/index.ts tests/*.ts",
+    "test": "deno test --allow-env tests/",
+    "fmt": "deno fmt",
+    "ci": "deno task lint && deno task check && deno task test"
+  },
+  "lint": {
+    "include": ["supabase/functions/", "tests/"],
+    "rules": {
+      "tags": ["recommended"]
+    }
+  },
+  "fmt": {
+    "include": [
+      "supabase/functions/",
+      "tests/",
+      "deno.json",
+      "README.md",
+      "docs/"
+    ],
+    "lineWidth": 100,
+    "useTabs": false
+  },
+  "test": {
+    "include": ["tests/"]
+  }
+}

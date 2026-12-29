@@ -1,0 +1,17 @@
+# Local Supabase CLI config. No secrets belong in this file.
+# Hosted deploys and migrations require a separate human review.
+
+[functions.auth]
+verify_jwt = false
+
+[functions.saves]
+verify_jwt = true
+
+[functions.players]
+verify_jwt = true
+
+[functions.scouts]
+verify_jwt = true
+
+[functions.matches]
+verify_jwt = true
