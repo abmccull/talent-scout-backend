@@ -1,0 +1,11 @@
+{
+  "name": "talent-scout-backend",
+  "private": true,
+  "description": "Supabase backend and edge functions for the Talent Scout game",
+  "scripts": {
+    "lint": "deno task lint",
+    "typecheck": "deno task check",
+    "test": "deno task test",
+    "ci": "deno task ci"
+  }
+}

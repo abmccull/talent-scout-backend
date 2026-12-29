@@ -1,35 +1,42 @@
-# Talent Scout Supabase Edge Functions
+# Talent Scout Edge Functions
 
-This directory contains all the Edge Functions used by the Talent Scout game.
+Deno Edge Functions for the Talent Scout game.
 
-## Edge Functions
+## Functions
 
-- `auth` - Functions related to authentication and user management
-- `saves` - Functions for saving and loading game states
-- `players` - Functions for generating and managing player data
-- `scouts` - Functions for generating and managing scout data
-- `matches` - Functions for generating and managing match data
-- `simulation` - Functions for running in-game simulations
+| Directory    | Status                                    |
+| ------------ | ----------------------------------------- |
+| `auth`       | Implemented                               |
+| `saves`      | Implemented                               |
+| `players`    | Implemented                               |
+| `scouts`     | Implemented                               |
+| `matches`    | Implemented                               |
+| `simulation` | Not implemented                           |
+| `_shared`    | Shared helpers, not a deployable function |
 
-## Development
+## Local development
 
-To develop and test these functions locally:
+1. Install Deno 2.x and the Supabase CLI
+2. Provide `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEYS`)
+3. Serve with `supabase functions serve`
+4. Deploy only after review: `supabase functions deploy <function-name>`
 
-1. Install the Supabase CLI
-2. Run `supabase functions serve` to start the local development server
-3. Use `supabase functions deploy [function-name]` to deploy a specific function
+Do not deploy from this health-pass branch until Alec reviews.
 
 ## Authentication
 
-Most functions require authentication. Make sure to include the Supabase JWT token in the Authorization header:
+Protected functions require:
 
+```http
+Authorization: Bearer <user jwt>
 ```
-Authorization: Bearer <token>
-```
 
-## Error Handling
+The function creates a Supabase client with the anon/publishable key and the caller JWT. It does not
+use the service-role key.
 
-All functions follow a standard error response format:
+## Responses
+
+Errors:
 
 ```json
 {
@@ -40,13 +47,13 @@ All functions follow a standard error response format:
 }
 ```
 
-## Success Responses
-
-Successful responses will include:
+Success:
 
 ```json
 {
-  "data": { ... },
+  "data": {},
   "status": 200
 }
 ```
+
+See the root `README.md` for routes, status codes, and payload limits.
